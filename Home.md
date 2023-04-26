@@ -258,30 +258,7 @@ public class CrmdBatchWriter implements ItemWriter<JsonDocument>, StepExecutionL
 
         Bucket bucket = isPrimary? this.bucket : failoverBucket;
         String primaryFailover = isPrimary? "primary" : "failover";
-        /*
-		Bucket bucket = isPrimary? this.bucket : failoverBucket;
-		String primaryFailover = isPrimary? "primary" : "failover";
-		return new Func1<JsonDocument, Observable<Map<JsonDocument, JsonDocument>>>() {
-
-			@Override
-			public Observable<Map<JsonDocument, JsonDocument>> call(JsonDocument document) {
-				try {
-					return bucket.async().getAndLock(document, 30).retryWhen(anyOf(TemporaryLockFailureException.class, TemporaryFailureException.class, RequestCancelledException.class)
-			                .max(3)
-			                .delay(Delay.fixed(100, TimeUnit.MILLISECONDS)).build())
-							.defaultIfEmpty(null).map(existingJsonDocument -> {
-								Map<JsonDocument, JsonDocument> m = new HashMap<>();
-								m.put(document, existingJsonDocument);
-								return m;
-					});
-				} catch (Exception e) {
-					logger.error("Exception occured while getting document from "+primaryFailover+" cluster, id: "+ document.id() + " ,errorMessage: " + e.getMessage());
-					return Observable.error(e);
-				}
-			}
-		};*/
-
-
+        
        if( bucket.defaultCollection().reactive().exists(doc.getId()).block().exists())
        {
 
@@ -492,3 +469,117 @@ public class CrmdBatchWriter implements ItemWriter<JsonDocument>, StepExecutionL
         this.vaultReader = vaultReader;
     }
 }
+
+
+
+
+
+
+--------
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.mockito.Mockito.when;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.MockitoAnnotations;
+import org.springframework.batch.core.ExitStatus;
+import org.springframework.batch.core.JobExecution;
+import org.springframework.batch.core.StepExecution;
+import org.springframework.batch.item.ExecutionContext;
+
+import com.aexp.crmd.couchbaseingest.batchwriter.CrmdBatchWriter;
+import com.aexp.crmd.couchbaseingest.utils.JsonDocument;
+import com.aexp.crmd.couchbaseingest.utils.VaultReader;
+import com.couchbase.client.java.Bucket;
+import com.couchbase.client.java.Cluster;
+import com.couchbase.client.java.ClusterOptions;
+import com.couchbase.client.java.ReactiveCollection;
+import com.couchbase.client.java.env.ClusterEnvironment;
+import com.couchbase.client.java.kv.GetResult;
+import com.couchbase.client.java.kv.MutationResult;
+
+import reactor.core.publisher.Mono;
+
+public class CrmdBatchWriterTest {
+
+    @Mock
+    private Bucket bucket;
+    
+    @Mock
+    private Cluster cluster;
+
+    @Mock
+    private ReactiveCollection reactiveCollection;
+
+    @Mock
+    private GetResult getResult;
+
+    @Mock
+    private MutationResult mutationResult;
+
+    @Mock
+    private JsonDocument jsonDocument;
+
+    @Mock
+    private VaultReader vaultReader;
+
+    @InjectMocks
+    private CrmdBatchWriter crmdBatchWriter;
+
+    private List<JsonDocument> documents;
+
+    private List<String> couchBaseNodesList;
+    private String clusterName;
+    private String clusterPassword;
+    private String failoverClusterName;
+    private String failoverClusterPassword;
+    private String bucketName;
+
+    @BeforeEach
+    public void setup() {
+        MockitoAnnotations.initMocks(this);
+
+        couchBaseNodesList = new ArrayList<>(Arrays.asList("localhost"));
+        clusterName = "testCluster";
+        clusterPassword = "testPassword";
+        failoverClusterName = "testFailoverCluster";
+        failoverClusterPassword = "testFailoverPassword";
+        bucketName = "testBucket";
+
+        documents = new ArrayList<>();
+        documents.add(jsonDocument);
+
+        when(vaultReader.getClusterPassword()).thenReturn(clusterPassword);
+        when(vaultReader.getFailoverClusterPassword()).thenReturn(failoverClusterPassword);
+
+        ClusterEnvironment env = ClusterEnvironment.builder()
+                .timeoutConfig(TimeoutConfig.builder().connectTimeout(Duration.ofMillis(1000000)).queryTimeout(Duration.ofMillis(2000000)))
+                .build();
+        env = ClusterEnvironment.builder().
+                timeoutConfig(TimeoutConfig.
+                        queryTimeout(Duration.ofMillis(300000)).
+                        kvTimeout(Duration.ofMillis(300000)).
+                        connectTimeout(Duration.ofMillis(60000)).
+                        disconnectTimeout(Duration.ofMillis(60000)).
+                        viewTimeout(Duration.ofMillis(30000))).build();
+
+        Cluster cluster = Cluster.connect(couchBaseNodesList.get(0), ClusterOptions.clusterOptions(clusterName, clusterPassword).environment(env));
+        cluster.waitUntilReady(Duration.ofMillis(100000));
+        Bucket bucket = cluster.bucket(bucketName);
+        this.bucket = bucket;
+        bucket.waitUntilReady(Duration.ofSeconds(10));
+        crmdBatchWriter = new CrmdBatchWriter(couchBaseNodesList, clusterName, false, Arrays.asList("localhost"), failoverClusterName, bucketName, vaultReader);
+    }
+
+    @Test
+    public void testWrite() throws Exception {
+        when(bucket.reactive()).
+
